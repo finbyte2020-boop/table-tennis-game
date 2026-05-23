@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Table Tennis — Difficulty & Points to Win</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    /* Full-window stretched background image */
+    html, body {
+      height: 100%;
+      margin: 0;
+    }
+    body {
+      /* Background image stretched to window size */
+      background-image: url('https://raw.githubusercontent.com/https-deeplearning-ai/lc-build-with-andrew-platform/main/img/tabletennis43.jpg');
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-attachment: fixed;
+      font-family: Arial, sans-serif;
+      color: #eee;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Layout: top controls, canvas center, scores bottom */
+    #topControls {
+      width: 920px;
+      max-width: calc(100% - 40px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+      padding: 10px 12px;
+      background: rgba(0,0,0,0.35); /* translucent so background image shows through */
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .difficulty label {
+      margin-right: 8px;
+      font-size: 14px;
+    }
+
+    .difficulty input {
+      margin-left: 8px;
+      margin-right: 4px;
+    }
+
+    .points input[type="number"] {
+      width: 80px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: none;
+      background: rgba(255,255,255,0.06);
+      color: #eee;
+    }
+
+    button {
+      padding: 8px 14px;
+      background: #2b7a2b;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    button:hover { filter: brightness(1.05); }
+
+    #gameCanvasWrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 920px;
+      max-width: calc(100% - 40px);
+      margin-bottom: 8px;
+    }
+
+    /* Playground (canvas) should be green */
+    canvas {
+      background: #0b3b0b; /* green playground color */
+      display: block;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+      border-radius: 6px;
+    }
+
+    #bottomBar {
+      width: 920px;
+      max-width: calc(100% - 40px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: rgba(0,0,0,0.35); /* translucent */
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+      font-size: 15px;
+    }
+
+    #score {
+      font-size: 18px;
+      font-weight: bold;
+    }
+
+    #info {
+      color: #ddd;
+      font-size: 14px;
+    }
+
+    @media (max-width: 600px) {
+      #topControls, #gameCanvasWrap, #bottomBar {
+        width: calc(100% - 20px);
+      }
+      .control-group { flex-direction: column; align-items: flex-start; gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="topControls">
+    <div class="control-group difficulty">
+      <span style="font-weight:bold">Difficulty:</span>
+      <label><input type="radio" name="difficulty" value="easy">Easy</label>
+      <label><input type="radio" name="difficulty" value="medium" checked>Medium</label>
+      <label><input type="radio" name="difficulty" value="hard">Hard</label>
+    </div>
+
+    <div class="control-group points">
+      <label for="pointsToWin" style="font-weight:bold">Points to win:</label>
+      <input id="pointsToWin" type="number" min="1" max="50" value="11">
+    </div>
+
+    <div class="control-group">
+      <button id="startBtn">Start / Restart</button>
+    </div>
+  </div>
+
+  <div id="gameCanvasWrap">
+    <canvas id="game" width="900" height="520" aria-label="Table tennis game"></canvas>
+  </div>
+
+  <div id="bottomBar">
+    <div id="score">Player: 0    Computer: 0</div>
+    <div id="info">Controls: Arrow Up / Arrow Down — Press Space or Start to (re)start.</div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+
+      const W = canvas.width;
+      const H = canvas.height;
+
+      // DOM controls
+      const difficultyRadios = document.getElementsByName('difficulty');
+      const pointsInput = document.getElementById('pointsToWin');
+      const startBtn = document.getElementById('startBtn');
+      const scoreEl = document.getElementById('score');
+
+      // Game objects
+      const paddleWidth = 12;
+      let paddleHeight = 100; // can change per difficulty
+      const playerX = 20;
+      let compX = W - 20 - paddleWidth;
+
+      let playerY = (H - paddleHeight) / 2;
+      let compY = (H - paddleHeight) / 2;
+      const playerPaddleSpeed = 6;
+
+      const ballSize = 12;
+      let ballX = W / 2;
+      let ballY = H / 2;
+      let ballSpeed = 5;
+      let ballVX = 0;
+      let ballVY = 0;
+
+      // Scores and win condition
+      let playerScore = 0;
+      let compScore = 0;
+      let pointsToWin = parseInt(pointsInput.value, 10) || 11;
+
+      // Game state & input
+      let running = false;
+      let upPressed = false;
+      let downPressed = false;
+
+      // Difficulty parameters (defaults for medium)
+      let compMaxMove = 5.0;
+      let compReaction = 0.12;
+      let compImperfection = 0.22; // higher = more error
+      let baseBallSpeed = 5;
+      let playerPaddleH = 100;
+
+      // Colors: paddles beige, ball white
+      const paddleColor = '#F5F5DC'; // beige
+      const ballColor = '#ffffff';   // white
+
+      // Utility: read selected difficulty and apply parameters
+      function applyDifficulty() {
+        const diff = Array.from(difficultyRadios).find(r => r.checked)?.value || 'medium';
+        if (diff === 'easy') {
+          compMaxMove = 3.2;
+          compReaction = 0.08;
+          compImperfection = 0.35;
+          baseBallSpeed = 4.4;
+          paddleHeight = 130;
+        } else if (diff === 'medium') {
+          compMaxMove = 5.0;
+          compReaction = 0.12;
+          compImperfection = 0.22;
+          baseBallSpeed = 5.0;
+          paddleHeight = 100;
+        } else if (diff === 'hard') {
+          compMaxMove = 7.0;
+          compReaction = 0.18;
+          compImperfection = 0.08;
+          baseBallSpeed = 6.0;
+          paddleHeight = 90;
+        }
+        // Apply paddleHeight changes and clamp paddles into view
+        playerY = Math.min(playerY, H - paddleHeight);
+        compY = Math.min(compY, H - paddleHeight);
+      }
+
+      // Reset ball and give initial direction. servingToPlayer: if true ball heads left
+      function resetBall(servingToPlayer = false) {
+        ballX = W / 2 - ballSize/2;
+        ballY = H / 2 - ballSize/2;
+        ballSpeed = baseBallSpeed;
+        const angle = (Math.random() * Math.PI / 3) - (Math.PI / 6); // -30 to +30 deg
+        const dir = servingToPlayer ? -1 : 1;
+        ballVX = ballSpeed * Math.cos(angle) * dir;
+        ballVY = ballSpeed * Math.sin(angle);
+      }
+
+      function updateScoreDisplay() {
+        scoreEl.textContent = `Player: ${playerScore} \u00A0\u00A0 Computer: ${compScore}`;
+      }
+
+      // Keyboard handlers
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp') { upPressed = true; e.preventDefault(); }
+        if (e.key === 'ArrowDown') { downPressed = true; e.preventDefault(); }
+        if (e.key === ' ') { // space toggles running (start/pause)
+          e.preventDefault();
+          if (!running) {
+            // read current controls before starting
+            pointsToWin = Math.max(1, Math.min(50, parseInt(pointsInput.value, 10) || 11));
+            applyDifficulty();
+            resetBall(Math.random() < 0.5);
+            running = true;
+            loop();
+          } else {
+            running = false;
+          }
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 'ArrowUp') upPressed = false;
+        if (e.key === 'ArrowDown') downPressed = false;
+      });
+
+      // Start / Restart button
+      startBtn.addEventListener('click', () => {
+        // Read and apply current settings
+        pointsToWin = Math.max(1, Math.min(50, parseInt(pointsInput.value, 10) || 11));
+        applyDifficulty();
+        // Reset scores and positions
+        playerScore = 0;
+        compScore = 0;
+        updateScoreDisplay();
+        playerY = (H - paddleHeight) / 2;
+        compY = (H - paddleHeight) / 2;
+        resetBall(Math.random() < 0.5);
+        running = true;
+        loop();
+        // focus canvas so arrow keys work
+        canvas.focus();
+      });
+
+      // Computer AI: moves paddle toward ball with limits and imperfection
+      function updateComputer() {
+        // target center position (with some imperfection)
+        const ballMovingToComp = ballVX > 0;
+        const targetCenter = ballY + ballSize/2 - (paddleHeight/2);
+        // Slight offset to add randomness proportional to imperfection
+        const offset = (Math.random() - 0.5) * H * compImperfection * (ballMovingToComp ? 0.45 : 0.9);
+        let targetY = targetCenter + offset;
+
+        // Smooth move depending on reaction: aim a fraction of the delta
+        let diff = targetY - compY;
+        // When ball is moving toward computer, allow larger max move
+        const maxMove = ballMovingToComp ? compMaxMove : compMaxMove * 0.6;
+        // Move toward target with clamped step
+        if (Math.abs(diff) > maxMove) {
+          compY += Math.sign(diff) * maxMove;
+        } else {
+          compY += diff * Math.min(1, compReaction * 6); // a smaller fraction for smoothing
+        }
+
+        // keep in bounds
+        if (compY < 0) compY = 0;
+        if (compY + paddleHeight > H) compY = H - paddleHeight;
+      }
+
+      function ballHitsPaddle(px, py) {
+        return ballX < px + paddleWidth &&
+               ballX + ballSize > px &&
+               ballY < py + paddleHeight &&
+               ballY + ballSize > py;
+      }
+
+      // Update game state
+      function update() {
+        if (!running) return;
+
+        // Player paddle movement
+        if (upPressed) playerY -= playerPaddleSpeed;
+        if (downPressed) playerY += playerPaddleSpeed;
+        if (playerY < 0) playerY = 0;
+        if (playerY + paddleHeight > H) playerY = H - paddleHeight;
+
+        // Computer movement
+        updateComputer();
+
+        // Move ball
+        ballX += ballVX;
+        ballY += ballVY;
+
+        // Wall collisions
+        if (ballY <= 0) {
+          ballY = 0;
+          ballVY = -ballVY;
+        } else if (ballY + ballSize >= H) {
+          ballY = H - ballSize;
+          ballVY = -ballVY;
+        }
+
+        // Player paddle collision (left)
+        if (ballHitsPaddle(playerX, playerY) && ballVX < 0) {
+          // compute bounce based on where the ball hits the paddle
+          const relative = (ballY + ballSize/2) - (playerY + paddleHeight/2);
+          const normalized = relative / (paddleHeight/2);
+          const bounceAngle = normalized * (Math.PI / 3); // up to 60 degrees
+          ballSpeed = Math.min(12, ballSpeed + 0.45); // speed up a bit but cap it
+          ballVX = Math.abs(ballSpeed * Math.cos(bounceAngle));
+          ballVY = ballSpeed * Math.sin(bounceAngle);
+        }
+
+        // Computer paddle collision (right)
+        if (ballHitsPaddle(compX, compY) && ballVX > 0) {
+          const relative = (ballY + ballSize/2) - (compY + paddleHeight/2);
+          const normalized = relative / (paddleHeight/2);
+          const bounceAngle = normalized * (Math.PI / 3);
+          ballSpeed = Math.min(12, ballSpeed + 0.45);
+          ballVX = -Math.abs(ballSpeed * Math.cos(bounceAngle));
+          ballVY = ballSpeed * Math.sin(bounceAngle);
+        }
+
+        // Score checks
+        if (ballX + ballSize < 0) {
+          // computer scores
+          compScore += 1;
+          updateScoreDisplay();
+          if (compScore >= pointsToWin) {
+            running = false;
+            alert('Computer wins! Press Start/Restart to play again.');
+          } else {
+            // pause and serve toward player
+            running = false;
+            resetBall(true);
+          }
+        } else if (ballX > W) {
+          // player scores
+          playerScore += 1;
+          updateScoreDisplay();
+          if (playerScore >= pointsToWin) {
+            running = false;
+            alert('You win! Press Start/Restart to play again.');
+          } else {
+            running = false;
+            resetBall(false);
+          }
+        }
+      }
+
+      // Drawing helpers
+      function drawNet() {
+        const seg = 12;
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        for (let y = 0; y < H; y += seg * 2) {
+          ctx.fillRect(W/2 - 1, y, 2, seg);
+        }
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        if (w < 2 * r) r = w / 2;
+        if (h < 2 * r) r = h / 2;
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function draw() {
+        // Clear
+        ctx.clearRect(0, 0, W, H);
+
+        // Draw net
+        drawNet();
+
+        // Paddles (beige)
+        ctx.fillStyle = paddleColor;
+        roundRect(ctx, playerX, playerY, paddleWidth, paddleHeight, 6);
+        roundRect(ctx, compX, compY, paddleWidth, paddleHeight, 6);
+
+        // Ball (white)
+        ctx.fillStyle = ballColor;
+        roundRect(ctx, ballX, ballY, ballSize, ballSize, 6);
+
+        // Hint text when paused
+        if (!running) {
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
+          ctx.font = '20px Arial';
+          ctx.textAlign = 'center';
+          ctx.fillText('Press Space or Start to play', W / 2, H / 2 - 40);
+        }
+      }
+
+      // Main loop
+      function loop() {
+        update();
+        draw();
+        if (running) requestAnimationFrame(loop);
+      }
+
+      // Initial setup
+      applyDifficulty();
+      resetBall(false);
+      draw();
+      updateScoreDisplay();
+
+      // Make canvas focusable and focus it so arrow keys work
+      canvas.tabIndex = 1000;
+      canvas.style.outline = 'none';
+      canvas.focus();
+    })();
+  </script>
+</body>
+</html>
